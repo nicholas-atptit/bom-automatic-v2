@@ -28,9 +28,7 @@ def match_manufacturer(input_nsx: Any, api_manufacturer: Any) -> bool:
     return normalize_str(input_nsx) in normalize_str(api_manufacturer) or normalize_str(api_manufacturer) in normalize_str(input_nsx)
 
 
-# GraphQL query requesting sellers, price breaks and clickUrl for each offer.  The
-# clickUrl field provides a direct link to the product page of the offer, while
-# prices contains available quantity/price breaks with converted currency.
+
 gqlQuery = '''
 query csvDemo($queries: [SupPartMatchQuery!]!) {
   supMultiMatch(currency: "VND", queries: $queries) {
@@ -59,8 +57,7 @@ query csvDemo($queries: [SupPartMatchQuery!]!) {
 '''
 
 
-# Internal singleton for the Nexar client.  It will be created on-demand
-# using credentials loaded from config_loader.
+
 nexar: NexarClient | None = None
 
 
@@ -71,7 +68,6 @@ def _ensure_client() -> NexarClient:
         return nexar
     client_id, client_secret = config_loader.load_credentials()
     if not client_id or not client_secret:
-        # Ask the user for new credentials via a dialog
         client_id, client_secret = config_loader.prompt_new_credentials()
         if not client_id or not client_secret:
             raise RuntimeError('No Nexar credentials provided')
@@ -81,7 +77,6 @@ def _ensure_client() -> NexarClient:
 
 def get_min_price(mpn: str, quantity: int, nsx: str | None = None) -> Tuple[Any, Any, Any]:
 
-    # Build variables for multi-match query
     queries = [{"start": 0, "limit": 10, "mpn": mpn}]
     variables = {"queries": queries}
     client = _ensure_client()
@@ -96,10 +91,8 @@ def get_min_price(mpn: str, quantity: int, nsx: str | None = None) -> Tuple[Any,
             client = nexar
             results = client.get_query(gqlQuery, variables)
         else:
-            # Cancelled by user
             return "", "", ""
     except Exception as exc:
-        # Other unexpected exceptions
         print(f'Lỗi Nexar: {exc}')
         return "", "", ""
 
@@ -156,7 +149,6 @@ def process_file(input_path: str, output_path: str) -> Tuple[bool, str]:
     # Tìm vị trí các cột 'NSX', 'Mã NSX' và 'Số lượng'
     nsx_col = mansx_col = qty_col = None
     nsx_row = mansx_row = qty_row = None
-    # Duyệt tối đa 20 dòng đầu tìm header
     for i in range(1, 21):
         values = [str(cell.value).strip().lower() if cell.value else '' for cell in ws[i]]
         for idx, v in enumerate(values):
@@ -174,17 +166,14 @@ def process_file(input_path: str, output_path: str) -> Tuple[bool, str]:
     header_row = max(nsx_row or 1, mansx_row or 1, qty_row or 1)
     data_start = header_row + 1
 
-    # Thêm cột giá và distributor
     price_col = ws.max_column + 1
     distributor_col = price_col + 1
     ws.cell(row=header_row, column=price_col, value='Giá nhỏ nhất')
     ws.cell(row=header_row, column=distributor_col, value='Distributor')
-    # Insert a date row above header_row to store run date
     ws.insert_rows(header_row)
     ws.cell(row=header_row, column=price_col, value=datetime.today().strftime('%d/%m/%Y'))
     ws.cell(row=header_row, column=price_col).font = Font(bold=True)
 
-    # Ghi dữ liệu cho từng dòng
     for row in range(data_start + 1, ws.max_row + 1):
         nsx_val = ws.cell(row=row, column=nsx_col).value
         mansx_val = ws.cell(row=row, column=mansx_col).value
