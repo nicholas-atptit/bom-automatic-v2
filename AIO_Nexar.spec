@@ -2,11 +2,11 @@
 
 
 a = Analysis(
-    ['main_gui.py'],
+    ['main.py'],
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    hiddenimports=['src', 'src.main_gui', 'src.processor', 'src.config_loader', 'src.nexar_client'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
