@@ -17,16 +17,12 @@ from openpyxl.styles import Font    # type: ignore
 
 from src.nexar_client import NexarClient, NexarRateLimitError, NexarAPIError
 from src import config_loader
+from src.currency import convert_to_vnd
 
 
 # ==============================================================================
 # Business Constants
 # ==============================================================================
-EXCHANGE_RATES = {
-    "USD": 27000.0,
-    "EUR": 30000.0,
-    "VND": 1.0,
-}
 
 GQL_QUERY = """
 query csvDemo($queries: [SupPartMatchQuery!]!) {
@@ -107,12 +103,8 @@ def match_manufacturer(input_nsx: Any, api_manufacturer: Any) -> bool:
 
 
 def _convert_currency(price: float, currency: str) -> float:
-    """Convert a price to VND using the EXCHANGE_RATES lookup."""
-    rate = EXCHANGE_RATES.get(currency.upper())
-    if rate is None:
-        print(f"WARNING: Unknown currency '{currency}'. Defaulting to USD rate.")
-        rate = EXCHANGE_RATES["USD"]
-    return price * rate
+    """Convert a price to VND using real-time exchange rates."""
+    return convert_to_vnd(price, currency)
 
 
 # ==============================================================================
