@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# build artifacts
+build/
+dist/
+*.spec
+
+# Env config
+.env
+.inv
+keys.json
+
+# IDE
+.vscode/
+.idea/
