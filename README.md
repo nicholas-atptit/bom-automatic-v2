@@ -2,6 +2,12 @@
 
 Ứng dụng desktop hỗ trợ tự động tra cứu và điền giá linh kiện điện tử rẻ nhất từ **Nexar API** vào file Excel.
 
+## ⬇️ Tải về (Portable)
+
+> **Không cần cài đặt Python!** Tải file `.exe` về, chạy trực tiếp trên Windows.
+
+👉 [**Tải AIO_Nexar.exe tại đây**](https://github.com/nicholas-atptit/bom-automatic-v2/raw/main/dist/AIO_Nexar.exe)
+
 ## Tính năng nổi bật
 * **Giao diện trực quan**: Cung cấp giao diện đồ họa kéo thả dễ sử dụng.
 * **Đa API Key (Chống Rate Limit)**: Nexar API có giới hạn số lượng request. Ứng dụng hỗ trợ cấu hình **nhiều API Key cùng lúc**. Khi một key bị hết hạn ngạch (Rate Limit), hệ thống sẽ tự động chuyển sang key tiếp theo để tiếp tục công việc mà không bị gián đoạn.
