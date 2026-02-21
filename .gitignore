@@ -5,7 +5,6 @@ __pycache__/
 
 # Build artifacts
 build/
-dist/
 
 # Env / secrets
 .env
