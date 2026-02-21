@@ -1,78 +1,172 @@
 # Developer Guide: AIO Nexar Auto Pricer
 
-Welcome to the internal documentation for the **AIO Nexar Auto Pricer** desktop application. This tool automates filling out Excel spreadsheets with minimum part prices utilizing the [Nexar API](https://nexar.com/).
+Internal documentation for developers maintaining or extending the **AIO Nexar Auto Pricer**.
 
-## 🏗 Architecture Overview
+---
 
-The application is structured into four main isolated Python modules to separate UI from business logic and API communication.
+## 🏗 Architecture
 
 ```mermaid
-graph TD;
-    GUI[main_gui.py] --> Config[config_loader.py]
-    GUI --> Proc[processor.py]
+graph TD
+    Entry["main.py"] --> GUI["src/main_gui.py"]
+    GUI --> Proc["src/processor.py"]
+    GUI --> Config["src/config_loader.py"]
     Proc --> Config
-    Proc --> API[nexarClient.py]
-    
-    subgraph Core Logic
+    Proc --> API["src/nexar_client.py"]
+
+    subgraph Presentation
+    GUI
+    end
+
+    subgraph Business Logic
     Proc
     Config
     end
-    
-    subgraph Data Layer
+
+    subgraph API Layer
     API
     end
 ```
 
-### 1. `main_gui.py` (Presentation Layer)
-- Built using Python's built-in `tkinter` and `tkinter.ttk` themed widgets.
-- Uses a `Notebook` (Tabs) to split the view between "Processing" and "Settings / API Keys".
-- Leverages `threading.Thread` to prevent the UI from freezing when processing large Excel files synchronously via `processor.py`.
-
-### 2. `processor.py` (Business Logic Layer)
-- Extracts manufacturer part numbers (MPNs), quantities, and manufacturers from Excel (`openpyxl`).
-- Coordinates the execution of `GQL_QUERY` through the API layer.
-- Parses the complex JSON graph payload from Nexar.
-- Contains the `EXCHANGE_RATES` dictionary to convert international currencies (e.g., USD, EUR) to VND. Configure this dictionary if currency exchange rates shift.
-
-### 3. `nexarClient.py` (API / Data Layer)
-- Handles OAuth2 connection against `identity.nexar.com` to fetch expiring JSON Web Tokens (JWT).
-- Securely pads and decodes the JWT to check `exp` times—automatically refreshing the token 5 minutes before expiry.
-- Manages HTTP Sessions to minimize TCP handshake overhead.
-- Raises explicit custom exceptions (`NexarRateLimitError`, `NexarAPIError`) instead of returning generic errors.
-
-### 4. `config_loader.py` (Configuration Layer)
-- Parses the `keys.json` file on disk.
-- Exposes CRUD (Create, Read, Update, Delete) methods strictly for `main_gui.py` to allow users to add/remove multiple API keys dynamically.
-- Has legacy code `_migrate_inv_to_json()` ensuring older versions using `.inv` migrate transparently to `keys.json`.
+| Module | Role | Key Responsibility |
+|---|---|---|
+| `main.py` | Entry point | Launches `tkinter` root and `PriceApp` |
+| `src/main_gui.py` | GUI | Tabs, file selection, key management, progress bar |
+| `src/processor.py` | Core logic | Excel I/O, Nexar query orchestration, key rotation |
+| `src/nexar_client.py` | API client | OAuth2 auth, JWT refresh, GraphQL execution |
+| `src/config_loader.py` | Config | CRUD for `keys.json`, legacy `.inv` migration |
 
 ---
 
-## 🔑 Background: Multi-Key Rotation Engine
+## 📁 Project Structure
 
-Nexar API heavily limits parts queries on free or base tier accounts. To combat failing processes midway through a 5,000-row spreadsheet, `processor.py` implements a fallback loop mapping over credential instances loaded from `config_loader.py`.
-
-### How it works:
-1. `nexar_clients: list[NexarClient]` stores valid client connections.
-2. An integer acts as a pointer: `current_key_idx`.
-3. If `client.get_query()` raises a `NexarRateLimitError`, the `processor` catches it explicitly.
-4. It increments `current_key_idx += 1` to switch clients smoothly and restarts the `while` loop block without abandoning the row or crashing.
+```
+bom-automatic-v2/
+├── main.py                     ← Run this
+├── AIO_Nexar.spec              ← PyInstaller config
+├── keys.json                   ← Auto-generated at runtime
+├── dist/AIO_Nexar.exe          ← Portable build
+│
+├── src/
+│   ├── __init__.py
+│   ├── main_gui.py             ← tkinter.ttk GUI with Notebook tabs
+│   ├── processor.py            ← Excel processing + Nexar query loop
+│   ├── nexar_client.py         ← HTTP session, token management
+│   └── config_loader.py        ← keys.json read/write
+│
+└── docs/
+    ├── USER_GUIDE.md
+    └── DEVELOPER_GUIDE.md      ← You are here
+```
 
 ---
 
-## 🛠 Modifying the GraphQL Request
-If you need to tweak the data received (e.g., grabbing stock availability alongside price), simply modify the `GQL_QUERY` constant located at the top of `processor.py`.
+## 🔑 Multi-Key Rotation Engine
 
-Make sure you refer to the [Nexar GraphQL Explorer](https://nexar.com/workspace/dashboard) to test your queries before hardcoding them!
+The core innovation. Located in `src/processor.py`:
+
+```python
+nexar_clients: list[NexarClient] = []   # Pool of authenticated clients
+current_key_idx: int = 0                 # Points to active client
+```
+
+### Flow:
+1. On first call, `_get_active_client()` loads all credentials from `config_loader.load_credentials()` and creates `NexarClient` instances.
+2. `get_min_price()` calls `client.get_query()` inside a `while True` loop.
+3. If `NexarRateLimitError` is raised → `current_key_idx += 1` → loop retries with next client.
+4. If all keys exhausted → `config_loader.prompt_new_credentials()` asks user for a new key via tkinter dialog.
+
+### Exception hierarchy (defined in `src/nexar_client.py`):
+| Exception | When raised | Processor behavior |
+|---|---|---|
+| `NexarRateLimitError` | GraphQL `errors` in response | Cycle to next key |
+| `NexarAPIError` | Network error, bad JSON, auth failure | Abort current MPN, log error |
+| `RuntimeError` | No credentials at all | Return empty result |
+
+---
+
+## 💱 Currency Conversion
+
+Defined as a constant dict in `src/processor.py`:
+
+```python
+EXCHANGE_RATES = {
+    "USD": 27000.0,
+    "EUR": 30000.0,
+    "VND": 1.0,
+}
+```
+
+To update rates, edit this dictionary. Unknown currencies fall back to the USD rate with a console warning.
+
+---
+
+## 📝 Modifying the GraphQL Query
+
+The query is the `GQL_QUERY` string constant in `src/processor.py`.
+
+To add fields (e.g., stock availability):
+1. Test your modified query in the [Nexar GraphQL Explorer](https://nexar.com/workspace/dashboard).
+2. Update the `GQL_QUERY` string.
+3. Update the parsing logic in `get_min_price()` to extract the new fields.
+
+---
+
+## 🧵 Threading Model
+
+The GUI runs on the main thread. Excel processing runs in a daemon thread:
+
+```
+Main Thread (tkinter)          Worker Thread
+─────────────────────          ─────────────
+btn click → run_thread()
+  ├─ disable buttons
+  ├─ show progress bar
+  └─ Thread(target=_run_process).start()
+                               _run_process()
+                                 ├─ process_file()
+                                 │   ├─ get_min_price() × N rows
+                                 │   └─ wb.save()
+                                 └─ root.after(0, _process_done)
+  _process_done()  ←──────────
+  ├─ stop progress bar
+  ├─ re-enable buttons
+  └─ show result dialog
+```
+
+`root.after(0, callback)` is used to safely update tkinter widgets from the worker thread.
 
 ---
 
 ## 📦 Building the Executable
 
-The repo provides a pre-configured PyInstaller `.spec` file (`AIO_Nexar.spec`). 
-To package the app into a standalone `.exe` so that standard users do not need to install Python runtime dependencies:
-
+Prerequisites:
 ```bash
-# Provide it via PyInstaller
-python -m PyInstaller AIO_Nexar.spec
+pip install pyinstaller openpyxl requests
 ```
-The resulting uncompressed executable application will output into the `/dist/` folder.
+
+Build:
+```bash
+pyinstaller AIO_Nexar.spec
+```
+
+The `.spec` file is configured with:
+- **Entry point**: `main.py`
+- **Hidden imports**: all `src.*` modules
+- **`console=False`**: no command prompt window (pure GUI)
+- **Single-file mode**: outputs one portable `.exe` to `dist/`
+
+The `keys.json` file is created at runtime next to the `.exe`, not bundled inside it.
+
+---
+
+## 🔧 Common Maintenance Tasks
+
+| Task | Where to look |
+|---|---|
+| Change exchange rates | `src/processor.py` → `EXCHANGE_RATES` |
+| Modify Nexar query fields | `src/processor.py` → `GQL_QUERY` |
+| Change Excel column detection | `src/processor.py` → `process_file()` header scan loop |
+| Add new API key storage backend | `src/config_loader.py` |
+| Adjust token refresh timing | `src/nexar_client.py` → `_refresh_if_expiring()` (currently 5 min) |
+| Change GUI theme/style | `src/main_gui.py` → `__init__()` style configuration |
