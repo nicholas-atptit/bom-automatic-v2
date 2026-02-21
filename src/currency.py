@@ -7,7 +7,7 @@ for the duration of the application session. Supports any currency pair.
 from __future__ import annotations
 
 import time
-from typing import Dict, Optional
+from typing import Dict
 
 import requests
 

@@ -132,17 +132,24 @@ def prompt_new_credentials() -> tuple[str, str] | tuple[None, None]:
     except ImportError:
         return None, None
 
-    root = tk.Tk()
-    root.withdraw()
-    client_id = simpledialog.askstring("Nexar Key", "Nhập NEXAR_CLIENT_ID mới:")
-    client_secret = simpledialog.askstring("Nexar Secret", "Nhập NEXAR_CLIENT_SECRET mới:")
+    # Use existing root if available, otherwise create a hidden one
+    try:
+        root = tk._default_root or tk.Tk()
+        if not tk._default_root:
+            root.withdraw()
+    except Exception:
+        root = tk.Tk()
+        root.withdraw()
+
+    client_id = simpledialog.askstring("Nexar Key", "Nhập NEXAR_CLIENT_ID mới:", parent=root)
+    client_secret = simpledialog.askstring("Nexar Secret", "Nhập NEXAR_CLIENT_SECRET mới:", parent=root)
     if client_id and client_secret:
         if add_credential(client_id, client_secret):
-            messagebox.showinfo("Cập nhật", "API Key mới đã được lưu.")
+            messagebox.showinfo("Cập nhật", "API Key mới đã được lưu.", parent=root)
             return client_id, client_secret
         else:
-            messagebox.showwarning("Lỗi", "Không thể ghi file cấu hình mới.")
+            messagebox.showwarning("Lỗi", "Không thể ghi file cấu hình mới.", parent=root)
             return None, None
     else:
-        messagebox.showwarning("Thiếu thông tin", "Bạn phải nhập đầy đủ Client ID và Secret.")
+        messagebox.showwarning("Thiếu thông tin", "Bạn phải nhập đầy đủ Client ID và Secret.", parent=root)
         return None, None

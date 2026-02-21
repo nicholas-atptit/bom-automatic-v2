@@ -1,10 +1,10 @@
-# Developer Guide: AIO Nexar Auto Pricer
+# Developer Guide — AIO Nexar Auto Pricer
 
-Internal documentation for developers maintaining or extending the **AIO Nexar Auto Pricer**.
+Technical reference for maintaining and extending the application.
 
 ---
 
-## 🏗 Architecture
+## Architecture
 
 ```mermaid
 graph TD
@@ -13,6 +13,7 @@ graph TD
     GUI --> Config["src/config_loader.py"]
     Proc --> Config
     Proc --> API["src/nexar_client.py"]
+    Proc --> FX["src/currency.py"]
 
     subgraph Presentation
     GUI
@@ -21,6 +22,7 @@ graph TD
     subgraph Business Logic
     Proc
     Config
+    FX
     end
 
     subgraph API Layer
@@ -28,145 +30,165 @@ graph TD
     end
 ```
 
-| Module | Role | Key Responsibility |
+## Module Reference
+
+| Module | Lines | Role |
 |---|---|---|
-| `main.py` | Entry point | Launches `tkinter` root and `PriceApp` |
-| `src/main_gui.py` | GUI | Tabs, file selection, key management, progress bar |
-| `src/processor.py` | Core logic | Excel I/O, Nexar query orchestration, key rotation |
-| `src/nexar_client.py` | API client | OAuth2 auth, JWT refresh, GraphQL execution |
-| `src/config_loader.py` | Config | CRUD for `keys.json`, legacy `.inv` migration |
+| `main.py` | ~15 | Entry point — creates `tk.Tk()` and launches `PriceApp` |
+| `src/main_gui.py` | ~214 | GUI — 2-tab Notebook (processing + key management), threading |
+| `src/processor.py` | ~250 | Core — Excel I/O, Nexar query loop, key rotation, price selection |
+| `src/nexar_client.py` | ~114 | API — OAuth2 token fetch, JWT decode, GraphQL POST requests |
+| `src/config_loader.py` | ~156 | Config — `keys.json` CRUD, legacy `.inv` migration, env var fallback |
+| `src/currency.py` | ~108 | FX — Real-time exchange rates from free API, 1h cache, offline fallback |
 
 ---
 
-## 📁 Project Structure
+## Key Design Patterns
+
+### 1. Multi-Key Rotation (`src/processor.py`)
+
+```python
+nexar_clients: list[NexarClient] = []  # Pool of authenticated clients
+current_key_idx: int = 0                # Active client pointer
+```
+
+**Flow:**
+1. `_get_active_client()` lazily initializes clients from `config_loader.load_credentials()`.
+2. `get_min_price()` wraps `client.get_query()` in a `while True` loop.
+3. On `NexarRateLimitError` → increment `current_key_idx` → retry with next client.
+4. All keys exhausted → `prompt_new_credentials()` (tkinter dialog).
+
+### 2. Exception Hierarchy (`src/nexar_client.py`)
+
+| Exception | Trigger | Processor Action |
+|---|---|---|
+| `NexarRateLimitError` | GraphQL `errors` field present | Cycle to next key |
+| `NexarAPIError` | Network/auth/parse failure | Skip MPN, log error |
+| `RuntimeError` | Zero valid credentials | Return empty result |
+
+### 3. Real-Time Currency (`src/currency.py`)
+
+**API:** [fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api) (free, no key, 150+ currencies)
+
+**Strategy:**
+1. Fetch all rates relative to VND → invert to get "VND per 1 unit of X".
+2. Cache for 1 hour (`_CACHE_TTL_SECONDS = 3600`).
+3. If primary CDN fails → fallback CDN → stale cache → hardcoded rates.
+
+```python
+# Fallback chain:
+jsdelivr CDN → pages.dev CDN → stale cache → {usd: 27000, eur: 30000}
+```
+
+### 4. Threading Model (`src/main_gui.py`)
+
+```
+Main Thread (tkinter)           Worker Thread (daemon)
+─────────────────────           ──────────────────────
+btn click → run_thread()
+  ├ disable UI
+  ├ show progress bar
+  └ Thread(target=_run_process)
+                                _run_process()
+                                  ├ process_file()
+                                  │  ├ get_min_price() × N
+                                  │  └ wb.save()
+                                  └ root.after(0, _process_done)
+  _process_done() ←────────────
+  ├ stop progress
+  ├ re-enable UI
+  └ show result dialog
+```
+
+`root.after(0, cb)` marshals the callback back to the main thread safely.
+
+---
+
+## File System Layout
 
 ```
 bom-automatic-v2/
-├── main.py                     ← Run this
-├── AIO_Nexar.spec              ← PyInstaller config
-├── keys.json                   ← Auto-generated at runtime
-├── dist/AIO_Nexar.exe          ← Portable build
+├── main.py                      ← Entry point
+├── AIO_Nexar.spec               ← PyInstaller config (console=False)
+├── keys.json                    ← Runtime-generated API key store
+├── dist/AIO_Nexar.exe           ← Portable build
 │
 ├── src/
 │   ├── __init__.py
-│   ├── main_gui.py             ← tkinter.ttk GUI with Notebook tabs
-│   ├── processor.py            ← Excel processing + Nexar query loop
-│   ├── nexar_client.py         ← HTTP session, token management
-│   └── config_loader.py        ← keys.json read/write
+│   ├── main_gui.py              ← PriceApp class (tkinter.ttk)
+│   ├── processor.py             ← process_file(), get_min_price()
+│   ├── nexar_client.py          ← NexarClient, get_token(), decode_jwt()
+│   ├── config_loader.py         ← load/save/add/remove credentials
+│   └── currency.py              ← convert_to_vnd(), get_exchange_rates()
 │
 └── docs/
     ├── USER_GUIDE.md
-    └── DEVELOPER_GUIDE.md      ← You are here
+    └── DEVELOPER_GUIDE.md       ← You are here
 ```
 
 ---
 
-## 🔑 Multi-Key Rotation Engine
+## Configuration: `keys.json`
 
-The core innovation. Located in `src/processor.py`:
+Auto-generated at runtime. Stored next to the executable.
 
-```python
-nexar_clients: list[NexarClient] = []   # Pool of authenticated clients
-current_key_idx: int = 0                 # Points to active client
+```json
+[
+    {
+        "client_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        "client_secret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+        "client_id": "...",
+        "client_secret": "..."
+    }
+]
 ```
 
-### Flow:
-1. On first call, `_get_active_client()` loads all credentials from `config_loader.load_credentials()` and creates `NexarClient` instances.
-2. `get_min_price()` calls `client.get_query()` inside a `while True` loop.
-3. If `NexarRateLimitError` is raised → `current_key_idx += 1` → loop retries with next client.
-4. If all keys exhausted → `config_loader.prompt_new_credentials()` asks user for a new key via tkinter dialog.
-
-### Exception hierarchy (defined in `src/nexar_client.py`):
-| Exception | When raised | Processor behavior |
-|---|---|---|
-| `NexarRateLimitError` | GraphQL `errors` in response | Cycle to next key |
-| `NexarAPIError` | Network error, bad JSON, auth failure | Abort current MPN, log error |
-| `RuntimeError` | No credentials at all | Return empty result |
+**Credential resolution order:**
+1. `keys.json` (primary)
+2. Environment variables `NEXAR_CLIENT_ID` / `NEXAR_CLIENT_SECRET` (fallback)
+3. Legacy `.inv` file (auto-migrated to `keys.json` on first load)
 
 ---
 
-## 💱 Currency Conversion
+## Building the Executable
 
-Defined as a constant dict in `src/processor.py`:
-
-```python
-EXCHANGE_RATES = {
-    "USD": 27000.0,
-    "EUR": 30000.0,
-    "VND": 1.0,
-}
-```
-
-To update rates, edit this dictionary. Unknown currencies fall back to the USD rate with a console warning.
-
----
-
-## 📝 Modifying the GraphQL Query
-
-The query is the `GQL_QUERY` string constant in `src/processor.py`.
-
-To add fields (e.g., stock availability):
-1. Test your modified query in the [Nexar GraphQL Explorer](https://nexar.com/workspace/dashboard).
-2. Update the `GQL_QUERY` string.
-3. Update the parsing logic in `get_min_price()` to extract the new fields.
-
----
-
-## 🧵 Threading Model
-
-The GUI runs on the main thread. Excel processing runs in a daemon thread:
-
-```
-Main Thread (tkinter)          Worker Thread
-─────────────────────          ─────────────
-btn click → run_thread()
-  ├─ disable buttons
-  ├─ show progress bar
-  └─ Thread(target=_run_process).start()
-                               _run_process()
-                                 ├─ process_file()
-                                 │   ├─ get_min_price() × N rows
-                                 │   └─ wb.save()
-                                 └─ root.after(0, _process_done)
-  _process_done()  ←──────────
-  ├─ stop progress bar
-  ├─ re-enable buttons
-  └─ show result dialog
-```
-
-`root.after(0, callback)` is used to safely update tkinter widgets from the worker thread.
-
----
-
-## 📦 Building the Executable
-
-Prerequisites:
 ```bash
 pip install pyinstaller openpyxl requests
-```
-
-Build:
-```bash
 pyinstaller AIO_Nexar.spec
 ```
 
-The `.spec` file is configured with:
-- **Entry point**: `main.py`
-- **Hidden imports**: all `src.*` modules
-- **`console=False`**: no command prompt window (pure GUI)
-- **Single-file mode**: outputs one portable `.exe` to `dist/`
+**Spec highlights:**
+- Entry: `main.py`
+- Hidden imports: all `src.*` modules
+- `console=False` → pure GUI, no cmd window
+- Single-file output → `dist/AIO_Nexar.exe`
 
-The `keys.json` file is created at runtime next to the `.exe`, not bundled inside it.
+`keys.json` is **not** bundled — it's created at runtime next to the `.exe`.
 
 ---
 
-## 🔧 Common Maintenance Tasks
+## Quick Maintenance Reference
 
-| Task | Where to look |
+| Task | Location |
 |---|---|
-| Change exchange rates | `src/processor.py` → `EXCHANGE_RATES` |
+| Update offline fallback exchange rates | `src/currency.py` → `_FALLBACK_RATES` |
+| Change rate cache duration | `src/currency.py` → `_CACHE_TTL_SECONDS` |
 | Modify Nexar query fields | `src/processor.py` → `GQL_QUERY` |
-| Change Excel column detection | `src/processor.py` → `process_file()` header scan loop |
-| Add new API key storage backend | `src/config_loader.py` |
-| Adjust token refresh timing | `src/nexar_client.py` → `_refresh_if_expiring()` (currently 5 min) |
-| Change GUI theme/style | `src/main_gui.py` → `__init__()` style configuration |
+| Change Excel column detection | `src/processor.py` → `process_file()` header scan |
+| Adjust token refresh window | `src/nexar_client.py` → `_refresh_if_expiring()` |
+| Change GUI theme or layout | `src/main_gui.py` → `__init__()` style config |
+| Add new credential storage backend | `src/config_loader.py` |
+| Change API request timeout | `src/nexar_client.py` → `get_query()` timeout param |
+
+---
+
+## Dependencies
+
+| Package | Purpose | Required |
+|---|---|---|
+| `requests` | HTTP client (Nexar API + exchange rate API) | ✅ |
+| `openpyxl` | Excel read/write | ✅ |
+| `tkinter` | GUI (bundled with Python) | ✅ |
+| `pyinstaller` | Build `.exe` | Build only |

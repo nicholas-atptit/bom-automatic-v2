@@ -4,11 +4,12 @@ Handles OAuth2 authentication, JWT management, and GraphQL queries
 against the Nexar component search API.
 """
 
-import requests
 import base64
 import json
 import time
-from typing import Dict, Any
+from typing import Any, Dict
+
+import requests
 
 
 # ==============================================================================
@@ -57,9 +58,12 @@ def get_token(client_id: str, client_secret: str) -> Dict[str, Any]:
 
 def decode_jwt(token: str) -> Dict[str, Any]:
     """Decode a JWT token payload (without signature verification)."""
-    payload = token.split(".")[1]
-    padded = payload + "=" * ((4 - len(payload) % 4) % 4)
-    return json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    try:
+        payload = token.split(".")[1]
+        padded = payload + "=" * ((4 - len(payload) % 4) % 4)
+        return json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except (IndexError, ValueError, json.JSONDecodeError):
+        return {}
 
 
 # ==============================================================================

@@ -102,10 +102,6 @@ def match_manufacturer(input_nsx: Any, api_manufacturer: Any) -> bool:
     return a in b or b in a
 
 
-def _convert_currency(price: float, currency: str) -> float:
-    """Convert a price to VND using real-time exchange rates."""
-    return convert_to_vnd(price, currency)
-
 
 # ==============================================================================
 # Core Logic
@@ -165,7 +161,7 @@ def get_min_price(mpn: str, quantity: int, nsx: str | None = None) -> Tuple[str 
                         except (ValueError, TypeError):
                             val = 0.0
 
-                        price_vnd = _convert_currency(val, cur)
+                        price_vnd = convert_to_vnd(val, cur)
 
                         if best_price is None or price_vnd < best_price:
                             best_price = price_vnd
